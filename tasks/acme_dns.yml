@@ -1,0 +1,25 @@
+---
+- name: TLS | Issue DNS certificate with literal domain arguments
+  command:
+    chdir: "{{ acme_dir }}"
+    argv: >-
+      {{ ['./acme.sh', '--issue', '--dns', tls.acme_ch_dns_type]
+         + domain_args
+         + ['--ca-file', tls_target_ca_path, '--key-file', tls_target_key_path,
+            '--keylength', tls.keylength, '--fullchain-file', tls_target_fullchain_path,
+            '--cert-file', tls_target_cert_path, '--home', acme_dir, '--config-home', acme_dir,
+            '--server', tls.acme_default_ca]
+         + (['--pre-hook', tls.acme_pre_hook, '--post-hook', tls.acme_post_hook] if tls.acme_hooks else [])
+         + (tls_acme_force.split() if tls_acme_force else []) }}
+  vars:
+    domain_args: "{{ ['-d'] | product(tls.acme_domains) | list | flatten }}"
+  environment: "{{ tls.acme_ch_dns_vars }}"
+  no_log: true
+  register: tls_dns_result
+  changed_when: tls_dns_result.rc | default(-1) == 0
+  failed_when: false
+
+- name: TLS | Check DNS issuance status
+  fail:
+    msg: "acme.sh DNS issuance failed for {{ tls.acme_domains | join(', ') }} (exit {{ tls_dns_result.rc | default('unknown') }}). Check DNS permissions and propagation."
+  when: not ansible_check_mode and tls_dns_result.rc | default(-1) not in [0, 2]

@@ -2,3 +2,5 @@
 tls_acme_account_subdir:
   letsencrypt: "ca/acme-v02.api.letsencrypt.org/directory"
   zerossl: "ca/acme.zerossl.com/v2/DV90"
+# Keep the literal domain in acme.sh's internal files only.
+tls_acme_name: "{{ tls.acme_domains[0] | regex_replace('^[*][.]', 'wildcard_') }}"

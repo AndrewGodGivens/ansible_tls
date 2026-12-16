@@ -1,18 +1,6 @@
 ---
-- name: TLS | Override default data with user one
-  set_fact:
-    tls_data: "{{ tls_data|default([]) + [tls_common | combine(tls_group, tls_host, recursive=True)] }}"
-  when:
-    - tls_host | type_debug == "dict"
-  tags:
-    - always
-
-- name: TLS | Override default data with user one
-  set_fact:
-    tls_data: "{{ tls_data|default([]) + [tls_common | combine(tls_group, item, recursive=True)] }}"
-  with_items: "{{ tls_host }}"
-  when:
-    - tls_host | type_debug == "list"
+- name: TLS | Prepare certificate settings
+  import_tasks: prepare.yml
   tags:
     - always
 
@@ -30,22 +18,28 @@
 
 - name: TLS | Include according processing module
   include_tasks: "common.yml"
-  loop: "{{ tls_data }}"
+  vars:
+    tls: "{{ tls_data[tls_index] }}"
+  loop: "{{ range(tls_data | length) | list }}"
   loop_control:
-    loop_var: tls
+    loop_var: tls_index
 
 - name: TLS | Include according processing module
   include_tasks: "{{ tls.type }}.yml"
-  loop: "{{ tls_data }}"
+  vars:
+    tls: "{{ tls_data[tls_index] }}"
+  loop: "{{ range(tls_data | length) | list }}"
   loop_control:
-    loop_var: tls
+    loop_var: tls_index
   when: tls.self_signed == false
 
 - name: TLS | Include self_signed tasks
   include_tasks: self_signed.yml
-  loop: "{{ tls_data }}"
+  vars:
+    tls: "{{ tls_data[tls_index] }}"
+  loop: "{{ range(tls_data | length) | list }}"
   loop_control:
-    loop_var: tls
+    loop_var: tls_index
   when:
     - tls.self_signed
     - tls.local_src_key == false

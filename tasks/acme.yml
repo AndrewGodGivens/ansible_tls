@@ -23,7 +23,7 @@
       become_user: root
       set_fact:
         acme_checkout_dir: /root/acme.sh
-        acme_dir: "{{ '/root/.acme.sh.' + tls.acme_domains[0] }}"
+        acme_dir: "{{ '/root/.acme.sh.' + tls_acme_name }}"
 
     - name: TLS | Installation | Checkout acme.sh repo
       become: yes
@@ -87,16 +87,13 @@
       set_fact:
         # To understand this, look at https://medium.com/@george.shuklin/data-manipulation-in-ansible-bab8eb7d7f93
         acme_domains: '{{ tls.acme_domains | map("regex_replace", "^(.*)$", " -d \1") | list | join(" ") | safe }}'
-
-    - name: TLS | Installation | Show resulting domains line
-      debug:
-        msg: "{{ acme_domains }}"
+      when: tls.acme_challenge != "dns"
 
     - name: TLS | Installation | Create directory for certificates
       become: yes
       become_user: root
       file:
-        path: "{{ tls.target_dir }}/{{ tls.acme_domains[0] }}"
+        path: "{{ tls.target_dir }}/{{ tls_acme_name }}"
         state: directory
         owner: "{{ ansible_user }}"
         group: "{{ ansible_user }}"
@@ -105,7 +102,7 @@
     - name: TLS | Installation | Create hooks string
       set_fact:
         acme_hooks: '--pre-hook "{{ tls.acme_pre_hook }}" --post-hook "{{ tls.acme_post_hook }}"'
-      when: tls.acme_hooks
+      when: tls.acme_hooks and tls.acme_challenge != "dns"
 
     - name: TLS | Certificate Issue | Ensure .well-known directory for webroot
       become: yes
@@ -126,7 +123,6 @@
           ./acme.sh --set-default-ca --server {{ tls.acme_default_ca }} \
       args:
         chdir: "{{ acme_dir }}"
-      environment: "{{ tls.acme_ch_dns_vars }}"
 
     - name: TLS | Certificate Issue | Set cached account data
       include_tasks:
@@ -156,25 +152,25 @@
 
     - name: Set var for CA path
       set_fact:
-        tls_target_ca_path: "{{ tls.target_dir + '/' + tls.acme_domains[0] + '/' + tls.target_ca_name }}"
+        tls_target_ca_path: "{{ tls.target_dir + '/' + tls_acme_name + '/' + tls.target_ca_name }}"
       when:
         - tls.target_ca_path == ""
 
     - name: Set var for key path
       set_fact:
-        tls_target_key_path: "{{ tls.target_dir + '/' + tls.acme_domains[0] + '/' + tls.target_key_name }}"
+        tls_target_key_path: "{{ tls.target_dir + '/' + tls_acme_name + '/' + tls.target_key_name }}"
       when:
         - tls.target_key_path == ""
 
     - name: Set var for fullchain path
       set_fact:
-        tls_target_fullchain_path: "{{ tls.target_dir + '/' + tls.acme_domains[0] + '/' + tls.target_fullchain_name }}"
+        tls_target_fullchain_path: "{{ tls.target_dir + '/' + tls_acme_name + '/' + tls.target_fullchain_name }}"
       when:
         - tls.target_fullchain_path == ""
 
     - name: Set var for cert path
       set_fact:
-        tls_target_cert_path: "{{ tls.target_dir + '/' + tls.acme_domains[0] + '/' + tls.target_cert_name }}"
+        tls_target_cert_path: "{{ tls.target_dir + '/' + tls_acme_name + '/' + tls.target_cert_name }}"
       when:
         - tls.target_cert_path == ""
 
@@ -267,28 +263,11 @@
       changed_when: ch_ex.rc != 2
       failed_when: false
 
-    - name: TLS | Certificate Issue | Create new certs in DNS mode
+    - name: TLS | Certificate Issue | Issue using DNS validation
+      import_tasks: acme_dns.yml
       become: yes
       become_user: root
-      shell:
-        cmd: |
-          ./acme.sh --issue --dns {{ tls.acme_ch_dns_type }} {{ acme_domains }} \
-          --ca-file {{ tls_target_ca_path }} \
-          --key-file {{ tls_target_key_path }} \
-          --keylength {{ tls.keylength }} \
-          --fullchain-file {{ tls_target_fullchain_path }} \
-          --cert-file {{ tls_target_cert_path }} \
-          --home {{ acme_dir }} --config-home {{ acme_dir }} \
-          --server {{ tls.acme_default_ca }} \
-          {{ acme_hooks }} \
-          {{ tls_acme_force }}
-      args:
-        chdir: "{{ acme_dir }}"
-      environment: "{{ tls.acme_ch_dns_vars }}"
       when: tls.acme_challenge == "dns"
-      register: ch_ex
-      changed_when: "'Domains not changed' not in ch_ex.stdout"
-      failed_when: false
 
     - name: TLS | Certificate Issue | Ensure notifications about certs renewal
       become: yes
@@ -333,6 +312,7 @@
       fail:
         msg: "Got an error while issue certificate: \n {{ ch_ex.stdout }}"
       when:
+        - tls.acme_challenge != "dns"
         - ch_ex is defined
         - ch_ex.rc is defined
         - ch_ex.rc != 0

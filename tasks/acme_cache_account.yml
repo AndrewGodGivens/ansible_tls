@@ -9,7 +9,7 @@
     hidden: true
     depth: 1
     patterns: ".acme.sh.*"
-  register: existing_accounts   
+  register: existing_accounts
 
 - name: Set cached account variable
   set_fact:
@@ -18,7 +18,7 @@
 - name: Show found cached accounts
   debug:
     var: existing_accounts
-    
+
 - name: Set fact with first found account fulldir
   set_fact:
     tls_cached_account_json: "{{ existing_accounts.files[0].path }}/{{ tls_acme_account_subdir[tls.acme_default_ca] }}/account.json"
@@ -31,6 +31,7 @@
   stat:
     path: "{{ tls_cached_account_json }}"
   register: account_json
+  when: existing_accounts.matched > 0
 
 - name: Set cached vars
   block:
@@ -81,13 +82,9 @@
         mode: 0644
         owner: root
         group: root
-  when:
-    - account_json.stat.exists
-    
-- name: Set cached account variable
-  set_fact:
-    cached_account_not_found: false
-  when:
-    - tls_account_json_data is defined and tls_account_json_data
-    - tls_account_key_data is defined and tls_account_key_data
-    - tls_ca_conf_data is defined and tls_ca_conf_data
+
+    - name: Set cached account variable
+      set_fact:
+        cached_account_not_found: false
+  when: account_json.stat.exists | default(false)
+  no_log: true

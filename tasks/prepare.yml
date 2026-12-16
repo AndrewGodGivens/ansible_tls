@@ -1,0 +1,26 @@
+---
+- name: TLS | Initialize certificate settings
+  set_fact:
+    tls_data: []
+
+- name: TLS | Merge certificate settings
+  set_fact:
+    tls_data: "{{ tls_data + [tls_common | combine(tls_group, item, recursive=True)] }}"
+  loop: "{{ [tls_host] if tls_host is mapping else tls_host }}"
+  no_log: true
+
+- name: TLS | Validate ACME domains before removing old configurations
+  assert:
+    that:
+      - tls.acme_domains is sequence and tls.acme_domains is not string and tls.acme_domains is not mapping
+      - tls.acme_domains | length > 0
+      - tls.acme_domains | reject('string') | list | length == 0
+      - tls.acme_domains | reject('match', '^(?:[*][.])?[a-zA-Z0-9_-]+(?:[.][a-zA-Z0-9_-]+)*$') | list | length == 0
+      - tls.acme_challenge == 'dns' or tls.acme_domains | select('match', '^[*]') | list | length == 0
+    fail_msg: "Check acme_domains for entry {{ tls_index }}. Wildcards must start with '*.' and require acme_challenge: dns."
+  vars:
+    tls: "{{ tls_data[tls_index] }}"
+  loop: "{{ range(tls_data | length) | list }}"
+  loop_control:
+    loop_var: tls_index
+  when: tls.type == 'acme'

@@ -1,0 +1,108 @@
+---
+- name: Test wildcard certificates without contacting a CA or DNS provider
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../vars/main.yml
+  vars:
+    tls_common: "{{ role_defaults.tls_common }}"
+    tls_group:
+      type: acme
+      acme_challenge: dns
+      acme_ch_dns_type: dns_cf
+      acme_ch_dns_vars:
+        CF_Token: test-only-placeholder
+      acme_hooks: false
+    tls_host:
+      - acme_domains: [example.org, '*.example.org']
+      - acme_domains: ['*.example.net']
+    tls: "{{ tls_data[0] }}"
+    acme_dir: "{{ workspace.path }}"
+    tls_target_ca_path: ca.pem
+    tls_target_key_path: private.pem
+    tls_target_fullchain_path: fullchain.pem
+    tls_target_cert_path: cert.pem
+    tls_acme_force: ""
+  tasks:
+    - include_vars:
+        file: ../defaults/main.yml
+        name: role_defaults
+    - import_tasks: ../tasks/prepare.yml
+
+    - assert:
+        that:
+          - tls_acme_name == 'example.org'
+          - tls_data | length == 2
+
+    - assert:
+        that: tls_acme_name == 'wildcard_example.net'
+      vars:
+        tls: "{{ tls_data[1] }}"
+
+    - tempfile:
+        state: directory
+      register: workspace
+
+    - block:
+        - copy:
+            dest: "{{ acme_dir }}/acme.sh"
+            mode: '0700'
+            content: |
+              #!/bin/sh
+              if test -f error; then exit 1; fi
+              test "$CF_Token" = test-only-placeholder || exit 1
+              printf '%s\n' "$@"
+              test ! -f issued || exit 2
+              touch issued
+
+        - file:
+            path: "{{ acme_dir }}/unexpected.example.org"
+            state: touch
+
+        - import_tasks: ../tasks/acme_dns.yml
+
+        - assert:
+            that:
+              - tls_dns_result is changed
+              - tls_dns_result.stdout_lines[:6] == ['--issue', '--dns', 'dns_cf', '-d', 'example.org', '-d']
+              - tls_dns_result.stdout_lines[6] == '*.example.org'
+              - "'--post-hook' not in tls_dns_result.stdout_lines"
+
+        - import_tasks: ../tasks/acme_dns.yml
+          vars:
+            tls: "{{ tls_data[1] | combine({'acme_hooks': true, 'acme_pre_hook': '', 'acme_post_hook': 'systemctl reload nginx'}) }}"
+
+        - assert:
+            that:
+              - tls_dns_result is not changed
+              - tls_dns_result.stdout_lines[4] == '*.example.net'
+              - tls_dns_result.stdout_lines[-4:] == ['--pre-hook', '', '--post-hook', 'systemctl reload nginx']
+
+        - file:
+            path: "{{ acme_dir }}/error"
+            state: touch
+
+        - block:
+            - import_tasks: ../tasks/acme_dns.yml
+            - fail:
+                msg: Unexpected success
+          rescue:
+            - assert:
+                that: "'DNS issuance failed' in ansible_failed_result.msg"
+      always:
+        - file:
+            path: "{{ workspace.path }}"
+            state: absent
+
+    - block:
+        - include_tasks: ../tasks/prepare.yml
+          vars:
+            tls_host:
+              acme_domains: ['*.example.org']
+              acme_challenge: standalone
+        - fail:
+            msg: Unexpected success
+      rescue:
+        - assert:
+            that: "'require acme_challenge' in ansible_failed_result.results[0].msg"
